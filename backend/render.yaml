@@ -1,0 +1,60 @@
+services:
+  - type: web
+    name: pwanieco-api
+    runtime: python
+    plan: standard
+    rootDir: server/backend
+    buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput
+    preDeployCommand: python manage.py migrate --noinput
+    startCommand: gunicorn pwanieco_project.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --timeout 120
+    healthCheckPath: /api/health/
+    disk:
+      name: pwanieco-uploads
+      mountPath: /var/data
+      sizeGB: 10
+    envVars:
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_DEBUG
+        value: "False"
+      - key: DJANGO_ALLOWED_HOSTS
+        fromService:
+          name: pwanieco-api
+          type: web
+          property: host
+      - key: RENDER_DISK_PATH
+        value: /var/data
+      - key: DATABASE_URL
+        fromDatabase:
+          name: pwanieco-db
+          property: connectionString
+      - key: APP_URL
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: CSRF_TRUSTED_ORIGINS
+        sync: false
+      - key: PWANIECO_ADMIN_PASSCODE
+        sync: false
+      - key: HUGGINGFACE_API_TOKEN
+        sync: false
+      - key: MPESA_ENV
+        value: sandbox
+      - key: MPESA_SHORT_CODE
+        value: "174379"
+      - key: MPESA_CONSUMER_KEY
+        sync: false
+      - key: MPESA_CONSUMER_SECRET
+        sync: false
+      - key: MPESA_PASSKEY
+        sync: false
+      - key: MPESA_CALLBACK_URL
+        sync: false
+      - key: MPESA_CALLBACK_TOKEN
+        generateValue: true
+
+databases:
+  - name: pwanieco-db
+    plan: free
+    databaseName: pwanieco
+    user: pwanieco
