@@ -6,6 +6,24 @@ If you created a plain **Web Service** instead, it will not automatically apply 
 
 The current Blueprint attaches a persistent disk and therefore requires a paid web service. Free Render web services cannot attach disks. If you need a Free web service, remove the `disk` block and set `RENDER_DISK_PATH` to empty; provider photos and KYC documents will be lost on restarts and redeploys. For production use, keep persistent file storage and use a paid service or migrate uploads to object storage.
 
+## If you created the web service manually instead of via Blueprint
+
+`requirements.txt` and `.python-version` live in `server/`, while the Django
+project (`pwanieco_project`, `manage.py`) lives in `server/backend/`. Set the
+service fields exactly like this, otherwise gunicorn fails with
+`ModuleNotFoundError: No module named 'pwanieco_project'`:
+
+| Field | Value |
+| --- | --- |
+| Root Directory | `server` |
+| Build Command | `pip install -r requirements.txt && python backend/manage.py collectstatic --noinput && python backend/manage.py migrate --noinput` |
+| Start Command | `gunicorn --chdir backend pwanieco_project.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --timeout 120` |
+
+The `--chdir backend` is essential: without it gunicorn starts in `server/`,
+where the `pwanieco_project` package is not importable. (`migrate` is in the
+build command here because a manually created service has no pre-deploy
+command; the Blueprint at the repo root uses `preDeployCommand` instead.)
+
 ## Before deploying
 
 1. Push this repository to a Git host connected to Render.

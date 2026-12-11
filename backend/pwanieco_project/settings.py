@@ -32,10 +32,14 @@ DEBUG = os.environ.get("DJANGO_DEBUG", "False").lower() == "true"
 
 _raw_hosts = os.environ.get("DJANGO_ALLOWED_HOSTS", "127.0.0.1,localhost")
 _ng_host = os.environ.get("NG_ALLOWED_HOSTS", "").strip()
+# Render automatically sets RENDER_EXTERNAL_HOSTNAME (e.g. back-tourism.onrender.com)
+# on every service instance; allow it so manual (non-Blueprint) services work too.
+_render_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip()
 ALLOWED_HOSTS = list(
     {
         *[h.strip() for h in _raw_hosts.split(",") if h.strip()],
         *([_ng_host] if _ng_host else []),
+        *([_render_host] if _render_host else []),
         "127.0.0.1",
         "localhost",
         ".run.app",
