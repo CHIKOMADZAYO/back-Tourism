@@ -172,7 +172,11 @@ MAX_PROVIDER_PHOTO_BYTES = 5 * 1024 * 1024
 MAX_KYC_UPLOAD_BYTES = 5 * 1024 * 1024
 
 CORS_ALLOW_ALL_ORIGINS = False
-_cors_origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
+_cors_origins = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "https://front-tourism-lake.vercel.app",
+]
 _app_url = os.environ.get("APP_URL", "").strip()
 if _app_url:
     _cors_origins.append(_app_url.rstrip("/"))
@@ -187,6 +191,7 @@ CORS_ALLOW_CREDENTIALS = True
 CSRF_TRUSTED_ORIGINS = [
     "http://localhost:3000",
     "http://127.0.0.1:3000",
+    "https://front-tourism-lake.vercel.app",
     "https://*.run.app",
 ]
 if _app_url:
