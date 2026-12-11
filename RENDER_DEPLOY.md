@@ -1,6 +1,10 @@
 # Deploy the Django API to Render
 
-The Render blueprint is at the repository root in `render.yaml`. Connect the Git repository to Render and choose **New > Blueprint Instance**. The blueprint creates a Python web service, PostgreSQL database, and persistent disk for provider photos and private KYC documents.
+The Render blueprint is at the repository root in `backend/render.yaml` (the root of this Git repository). Connect the Git repository to Render and choose **New > Blueprint Instance**, selecting `backend/render.yaml` if prompted for the Blueprint file path. The blueprint creates a Python web service, PostgreSQL database, and persistent disk for provider photos and private KYC documents. The repository's `.python-version` and Blueprint `PYTHON_VERSION` setting pin Python 3.13 to avoid Render selecting a newer version that may not have compatible wheels for all dependencies.
+
+If you created a plain **Web Service** instead, it will not automatically apply this Blueprint's `buildCommand` and `rootDir`. Either create a Blueprint Instance from `backend/render.yaml`, or set the existing service's Root Directory to `backend`, Build Command to `pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate --noinput`, and Start Command to `gunicorn pwanieco_project.wsgi:application --bind 0.0.0.0:$PORT --workers 1 --timeout 120`. Add `DATABASE_URL` for a Render PostgreSQL database and the environment variables from the Blueprint in the service settings. The log shows the root directory is currently the repo root, so the immediate cause is the service configuration, not a missing backend requirements file.
+
+The current Blueprint attaches a persistent disk and therefore requires a paid web service. Free Render web services cannot attach disks. If you need a Free web service, remove the `disk` block and set `RENDER_DISK_PATH` to empty; provider photos and KYC documents will be lost on restarts and redeploys. For production use, keep persistent file storage and use a paid service or migrate uploads to object storage.
 
 ## Before deploying
 
