@@ -1,0 +1,56 @@
+# Secrets / local env (real values belong in gitignored .env files only)
+.env*
+!.env.example
+!**/.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pydeps/
+*.egg-info/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+.coverage.*
+
+# Django local state
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+private_kyc/
+staticfiles/
+media/
+local_settings.py
+
+# Node / frontend build output
+node_modules/
+dist/
+build/
+dist-ssr/
+coverage/
+.vite/
+*.tsbuildinfo
+
+# Logs & temp files
+*.log
+logs/
+*.tmp
+*.temp
+*.bak
+*~
+
+# OS / editor / tooling state
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+.kilo/agent-manager.json

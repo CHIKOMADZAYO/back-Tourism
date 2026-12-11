@@ -1,0 +1,12 @@
+django>=5.2,<6.0
+dj-database-url>=2.3,<3.0
+gunicorn>=23.0,<24.0
+whitenoise>=6.9,<7.0
+djangorestframework>=3.16,<4.0
+django-cors-headers>=4.7,<5.0
+djangorestframework-simplejwt>=5.5,<6.0
+drf-spectacular>=0.28,<1.0
+huggingface_hub>=2.0,<3.0
+ortools>=9.11,<10.0
+numpy>=2.0,<3.0
+requests>=2.32,<3.0
