@@ -19,7 +19,7 @@ from .kyc_utils import (
     resolve_confined_kyc_path,
     validate_and_store_kyc_file,
 )
-from .models import AdminVerificationAudit, KYCDocument, normalize_whatsapp_number
+from .models import AdminBootstrapLock, AdminVerificationAudit, KYCDocument, normalize_whatsapp_number
 from .permissions import IsAdminRole
 from .serializers import (
     AdminBootstrapSerializer,
@@ -387,6 +387,7 @@ class AdminBootstrapView(APIView):
     """
     permission_classes = [AllowAny]
 
+    @transaction.atomic
     def post(self, request):
         serializer = AdminBootstrapSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -398,6 +399,7 @@ class AdminBootstrapView(APIView):
                 {"detail": "Administrator bootstrap is disabled until PWANIECO_ADMIN_PASSCODE is configured on the server."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
+        AdminBootstrapLock.objects.select_for_update().get(pk=1)
         admin_exists = User.objects.filter(role=User.Role.ADMIN).exists()
         if admin_exists:
             return Response(
@@ -491,6 +493,10 @@ class AdminVerifyUserView(APIView):
             is_verified = bool(request.data.get("is_verified", True))
 
         force_verify = bool(request.data.get("force_verify", False))
+        if not target.is_provider:
+            return Response({"detail": "Only provider accounts can be verified here."}, status=status.HTTP_400_BAD_REQUEST)
+        if is_verified and request.data.get("safety_gear_certified") is not True:
+            return Response({"detail": "Explicit safety gear confirmation is required before verification."}, status=status.HTTP_400_BAD_REQUEST)
         if is_verified and target.is_provider and not force_verify:
             required = required_docs_for_role(target.role)
             uploaded = set(
@@ -532,9 +538,7 @@ class AdminVerifyUserView(APIView):
 
         if hasattr(target, "provider_profile"):
             profile = target.provider_profile
-            profile.safety_gear_certified = bool(
-                request.data.get("safety_gear_certified", is_verified)
-            )
+            profile.safety_gear_certified = bool(request.data.get("safety_gear_certified", False))
             profile.save(update_fields=["safety_gear_certified"])
 
         AdminVerificationAudit.objects.create(

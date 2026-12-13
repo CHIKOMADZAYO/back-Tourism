@@ -163,3 +163,8 @@ class AdminVerificationAudit(models.Model):
 
     def __str__(self):
         return f"{self.admin_username} {self.decision.lower()} {self.provider_username}"
+
+
+class AdminBootstrapLock(models.Model):
+    """Singleton database row used to serialize first-admin claims across workers."""
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)

@@ -251,6 +251,8 @@ class BookingListCreateView(APIView):
         if user.is_admin_role:
             pass
         elif user.is_provider:
+            if not user.is_verified:
+                return Response({"detail": "Provider verification is required to access booking records."}, status=status.HTTP_403_FORBIDDEN)
             qs = qs.filter(
                 Q(assigned_provider=user.provider_profile)
                 | Q(experience__provider=user.provider_profile)

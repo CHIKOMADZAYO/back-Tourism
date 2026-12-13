@@ -133,6 +133,8 @@ class ProviderDispatchListView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        if request.user.is_provider and not request.user.is_verified:
+            return Response({"detail": "Provider verification is required to access dispatches."}, status=status.HTTP_403_FORBIDDEN)
         if request.user.is_admin_role:
             qs = AIDispatchProposal.objects.select_related(
                 "booking", "booking__experience", "candidate_provider", "candidate_provider__user"
