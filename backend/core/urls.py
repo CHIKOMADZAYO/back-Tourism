@@ -1,8 +1,7 @@
 from django.urls import path
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from .views import (
-    AdminBootstrapStatusView,
-    AdminBootstrapView,
+    AdminCreateUserView,
     AdminUserListView,
     AdminVerificationAuditListView,
     AdminVerifyUserView,
@@ -27,9 +26,8 @@ urlpatterns = [
     path("auth/me/", MeView.as_view(), name="auth-me"),
     path("kyc/", KYCSubmitDetailView.as_view(), name="kyc-submit-detail"),
     path("kyc/documents/<int:user_id>/<str:doc_type>/", KYCDocumentDownloadView.as_view(), name="kyc-document-download"),
-    path("auth/admin-status/", AdminBootstrapStatusView.as_view(), name="admin-bootstrap-status"),
-    path("auth/admin-bootstrap/", AdminBootstrapView.as_view(), name="admin-bootstrap"),
     path("admin/users/", AdminUserListView.as_view(), name="admin-users"),
+    path("admin/users/create/", AdminCreateUserView.as_view(), name="admin-create-user"),
     path("admin/verification-audit/", AdminVerificationAuditListView.as_view(), name="admin-verification-audit"),
     path("admin/users/<int:user_id>/verify/", AdminVerifyUserView.as_view(), name="admin-verify-user"),
 ]

@@ -1,4 +1,3 @@
-import secrets
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -19,10 +18,9 @@ from .kyc_utils import (
     resolve_confined_kyc_path,
     validate_and_store_kyc_file,
 )
-from .models import AdminBootstrapLock, AdminVerificationAudit, KYCDocument, normalize_whatsapp_number
+from .models import AdminVerificationAudit, KYCDocument, normalize_whatsapp_number
 from .permissions import IsAdminRole
 from .serializers import (
-    AdminBootstrapSerializer,
     KYCDocumentSerializer,
     RegisterSerializer,
     UserSerializer,
@@ -366,80 +364,6 @@ class KYCDocumentDownloadView(APIView):
         return response
 
 
-class AdminBootstrapStatusView(APIView):
-    permission_classes = [AllowAny]
-
-    def get(self, request):
-        has_admin = User.objects.filter(role=User.Role.ADMIN).exists()
-        passcode_required = bool(settings.PWANIECO_ADMIN_PASSCODE)
-        return Response(
-            {
-                "admin_claimed": has_admin,
-                "passcode_configured": passcode_required,
-            }
-        )
-
-
-class AdminBootstrapView(APIView):
-    """
-    Allows claiming the first Administrator account when no ADMIN exists yet,
-    or authenticating via PWANIECO_ADMIN_PASSCODE when configured.
-    """
-    permission_classes = [AllowAny]
-
-    @transaction.atomic
-    def post(self, request):
-        serializer = AdminBootstrapSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-
-        configured_passcode = settings.PWANIECO_ADMIN_PASSCODE
-        if not configured_passcode:
-            return Response(
-                {"detail": "Administrator bootstrap is disabled until PWANIECO_ADMIN_PASSCODE is configured on the server."},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
-        AdminBootstrapLock.objects.select_for_update().get(pk=1)
-        admin_exists = User.objects.filter(role=User.Role.ADMIN).exists()
-        if admin_exists:
-            return Response(
-                {"detail": "Administrator account has already been claimed. Please sign in."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        provided = data.get("passcode") or ""
-        if not secrets.compare_digest(provided, configured_passcode):
-            return Response(
-                {"detail": "Invalid administrator passcode."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        if User.objects.filter(username__iexact=data["username"]).exists():
-            return Response(
-                {"detail": "Username already exists."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        user = User.objects.create_user(
-            username=data["username"],
-            email=data["email"],
-            password=data["password"],
-            role=User.Role.ADMIN,
-            is_verified=True,
-            kyc_status=User.KYCStatus.VERIFIED,
-            is_staff=True,
-            coastal_hub="MOMBASA",
-            phone_number="+254700000000",
-        )
-        return Response(
-            {
-                "user": UserSerializer(user).data,
-                "tokens": _tokens_for_user(user),
-            },
-            status=status.HTTP_201_CREATED,
-        )
-
-
 class AdminUserListView(APIView):
     permission_classes = [IsAdminRole]
 
@@ -452,6 +376,37 @@ class AdminUserListView(APIView):
         if kyc_filter:
             users = users.filter(kyc_status=kyc_filter)
         return Response(UserSerializer(users, many=True).data)
+
+
+class AdminCreateUserView(APIView):
+    permission_classes = [IsAdminRole]
+
+    def post(self, request):
+        data = request.data
+        username = str(data.get("username") or "").strip()
+        email = str(data.get("email") or "").strip().lower()
+        password = data.get("password") or ""
+        if not username or not email or not password:
+            return Response({"detail": "Username, email, and password are required."}, status=status.HTTP_400_BAD_REQUEST)
+        if len(password) < 8:
+            return Response({"detail": "Password must be at least 8 characters."}, status=status.HTTP_400_BAD_REQUEST)
+        if User.objects.filter(username__iexact=username).exists():
+            return Response({"detail": "Username is already in use."}, status=status.HTTP_400_BAD_REQUEST)
+        if User.objects.filter(email__iexact=email).exists():
+            return Response({"detail": "Email is already in use."}, status=status.HTTP_400_BAD_REQUEST)
+        user = User.objects.create_user(
+            username=username,
+            email=email,
+            password=password,
+            first_name=str(data.get("first_name") or "").strip(),
+            last_name=str(data.get("last_name") or "").strip(),
+            role=User.Role.ADMIN,
+            is_verified=True,
+            is_staff=False,
+            kyc_status=User.KYCStatus.VERIFIED,
+            coastal_hub="MOMBASA",
+        )
+        return Response(UserSerializer(user).data, status=status.HTTP_201_CREATED)
 
 
 class AdminVerificationAuditListView(APIView):
