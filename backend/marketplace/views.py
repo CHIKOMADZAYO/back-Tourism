@@ -4,7 +4,8 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.http import FileResponse
 from django.db import transaction
-from django.db.models import Avg, DurationField, ExpressionWrapper, F, Q
+from django.db.models import Avg, Count, DurationField, ExpressionWrapper, F, Q, Sum
+from django.db.models.functions import TruncDate
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -840,8 +841,37 @@ class AdminPlatformStatsView(APIView):
                 output_field=DurationField(),
             )
         ).aggregate(average=Avg("assignment_duration"))["average"]
+        from datetime import timedelta
+
+        today = timezone.localdate()
+        start_date = today - timedelta(days=13)
+        bookings_map = {
+            row["day"]: row["bookings"]
+            for row in Booking.objects.filter(created_at__date__gte=start_date)
+            .annotate(day=TruncDate("created_at"))
+            .values("day")
+            .annotate(bookings=Count("id"))
+        }
+        gmv_map = {
+            row["day"]: float(row["gmv_kes"] or 0)
+            for row in MPesaPayment.objects.filter(
+                status=MPesaPayment.Status.SUCCESS, created_at__date__gte=start_date
+            )
+            .annotate(day=TruncDate("created_at"))
+            .values("day")
+            .annotate(gmv_kes=Sum("amount_kes"))
+        }
+        daily_series = [
+            {
+                "date": (start_date + timedelta(days=offset)).isoformat(),
+                "bookings": bookings_map.get(start_date + timedelta(days=offset), 0),
+                "gmv_kes": round(gmv_map.get(start_date + timedelta(days=offset), 0), 2),
+            }
+            for offset in range(14)
+        ]
         return Response(
             {
+                "bookings_by_day": daily_series,
                 "total_bookings": Booking.objects.count(),
                 "ai_dispatch_acceptance_rate_pct": (
                     round(accepted_count * 100 / decided_count, 1) if decided_count else None
