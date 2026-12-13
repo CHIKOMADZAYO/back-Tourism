@@ -206,6 +206,7 @@ CSRF_TRUSTED_ORIGINS.extend(
 
 # Hugging Face configuration
 HUGGINGFACE_API_TOKEN = os.environ.get("HUGGINGFACE_API_TOKEN", "").strip()
+UNSPLASH_ACCESS_KEY = os.environ.get("UNSPLASH_ACCESS_KEY", "").strip()
 HUGGINGFACE_MODEL = (
     os.environ.get("HUGGINGFACE_MODEL", "").strip() or "Qwen/Qwen2.5-7B-Instruct"
 )

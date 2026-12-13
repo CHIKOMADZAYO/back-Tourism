@@ -16,12 +16,14 @@ from .views import (
     ProviderDirectoryView,
     ProviderPhotoView,
     ProviderProfileMeView,
+    UnsplashSearchView,
 )
 
 urlpatterns = [
     path("providers/", ProviderDirectoryView.as_view(), name="provider-directory"),
     path("providers/<int:provider_id>/photo/", ProviderPhotoView.as_view(), name="provider-photo"),
     path("providers/me/", ProviderProfileMeView.as_view(), name="provider-me"),
+    path("images/unsplash-search/", UnsplashSearchView.as_view(), name="unsplash-search"),
     path("experiences/", ExperienceListCreateView.as_view(), name="experience-list-create"),
     path("experiences/<int:exp_id>/", ExperienceDetailView.as_view(), name="experience-detail"),
     path("bookings/", BookingListCreateView.as_view(), name="booking-list-create"),

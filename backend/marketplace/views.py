@@ -27,6 +27,8 @@ from .models import (
     WhatsAppCoordination,
 )
 from .profile_photos import provider_photo_content_type, validate_provider_photo
+from .unsplash_service import is_configured as unsplash_is_configured
+from .unsplash_service import search_photos as unsplash_search_photos
 from .serializers import (
     BookingSerializer,
     ComplaintReportSerializer,
@@ -100,6 +102,29 @@ class ProviderDirectoryView(APIView):
         if hub:
             qs = qs.filter(coastal_hub=hub)
         return Response(PublicProviderProfileSerializer(qs, many=True, context={"request": request}).data)
+
+
+class UnsplashSearchView(APIView):
+    """Provider-only photo search proxy so the Unsplash key stays server-side."""
+
+    permission_classes = [IsProviderRole]
+
+    def get(self, request):
+        if not unsplash_is_configured():
+            return Response(
+                {"detail": "Unsplash photo search is not configured on the server yet."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        query = (request.query_params.get("q") or "").strip()
+        if not query:
+            return Response(
+                {"detail": "Pass ?q=<search terms>."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        orientation = request.query_params.get("orientation", "landscape")
+        if orientation not in {"landscape", "portrait", "squarish"}:
+            orientation = "landscape"
+        return Response({"results": unsplash_search_photos(query, per_page=8, orientation=orientation)})
 
 
 class ExperienceListCreateView(APIView):

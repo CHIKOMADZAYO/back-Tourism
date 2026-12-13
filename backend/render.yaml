@@ -52,6 +52,10 @@ services:
         sync: false
       - key: MPESA_CALLBACK_TOKEN
         generateValue: true
+      - key: UNSPLASH_ACCESS_KEY
+        sync: false
+      - key: PWANIECO_DEMO_PASSWORD
+        sync: false
 
 databases:
   - name: pwanieco-db

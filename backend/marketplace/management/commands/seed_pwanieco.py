@@ -1,3 +1,4 @@
+import os
 from datetime import date, timedelta
 from decimal import Decimal
 from django.contrib.auth import get_user_model
@@ -6,6 +7,7 @@ from django.core.management.base import BaseCommand
 from ai_engine.optimizer import recompute_demand_heatmap
 from core.constants import COASTAL_HUBS
 from marketplace.models import Booking, Experience, ProviderProfile
+from marketplace.unsplash_service import fill_missing_experience_images, photo_url_for_experience
 
 User = get_user_model()
 
@@ -14,9 +16,19 @@ class Command(BaseCommand):
     help = "Seeds coastal Kenya providers, experiences, and initial demand heatmap for PwaniEco."
 
     def handle(self, *args, **options):
+        demo_password = os.environ.get("PWANIECO_DEMO_PASSWORD", "").strip()
+        if not demo_password:
+            demo_password = "PwaniTourist2026!"
+            self.stdout.write(
+                self.style.WARNING(
+                    "PWANIECO_DEMO_PASSWORD is not set; using the built-in demo passwords. "
+                    "Set PWANIECO_DEMO_PASSWORD before seeding a public deployment."
+                )
+            )
         if Experience.objects.exists():
+            fill_missing_experience_images(log=self.stdout.write)
             recompute_demand_heatmap()
-            self.stdout.write(self.style.SUCCESS("PwaniEco database already seeded; refreshed AI heatmap."))
+            self.stdout.write(self.style.SUCCESS("PwaniEco database already seeded; backfilled images and refreshed AI heatmap."))
             return
 
         # Demo Tourist (can sign in or register fresh)
@@ -33,7 +45,7 @@ class Command(BaseCommand):
                 "kyc_status": User.KYCStatus.NOT_REQUIRED,
             },
         )
-        tourist.set_password("PwaniTourist2026!")
+        tourist.set_password(demo_password)
         tourist.save()
 
         providers_spec = [
@@ -174,7 +186,7 @@ class Command(BaseCommand):
                     "kyc_status": User.KYCStatus.VERIFIED,
                 },
             )
-            u.set_password("PwaniProvider2026!")
+            u.set_password(demo_password)
             u.save()
 
             hub_info = COASTAL_HUBS[spec["hub"]]
@@ -215,7 +227,7 @@ class Command(BaseCommand):
                     "eco_daily_limit": e["eco_limit"],
                     "current_daily_bookings": e["current_bookings"],
                     "jetty_meeting_point": e["jetty"],
-                    "image_url": e["image"],
+                    "image_url": photo_url_for_experience(spec["hub"], e["category"], e["title"]) or e["image"],
                     "is_active": True,
                     "is_approved_by_admin": True,
                 },

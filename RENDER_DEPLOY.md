@@ -36,6 +36,8 @@ command; the Blueprint at the repo root uses `preDeployCommand` instead.)
    - `HUGGINGFACE_API_TOKEN`: optional; AI endpoints have local fallbacks.
    - `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`, `MPESA_PASSKEY`: Daraja credentials. The blueprint defaults `MPESA_ENV` to `sandbox`.
    - `MPESA_CALLBACK_URL`: the public callback endpoint, normally `https://<service>.onrender.com/api/mpesa/callback/`.
+   - `UNSPLASH_ACCESS_KEY`: server-side Unsplash API key (access key). Powers `GET /api/images/unsplash-search/` (provider role required) and the `backfill_unsplash_images` command. Never put this in the frontend. Without it, photo search returns `503` and experiences fall back to local `/images/*.webp` demo images.
+   - `PWANIECO_DEMO_PASSWORD`: optional shared password for the accounts created by `seed_pwanieco`. When set, it replaces the built-in demo passwords (which are public in the source). Required if you seed a public-facing demo database.
 4. Deploy. Render runs migrations before starting Gunicorn. The service health check is `/api/health/`.
 
 Render generates `DJANGO_SECRET_KEY` and `MPESA_CALLBACK_TOKEN`, and injects the PostgreSQL connection string as `DATABASE_URL`. Keep secret values in Render environment settings; do not commit them to the repository.
@@ -46,7 +48,10 @@ If a real API token was previously committed in `.env.example`, revoke or rotate
 
 - Open `https://<service>.onrender.com/` for API information and `/api/docs/` for Swagger.
 - Register the first account and use the admin bootstrap endpoint with `PWANIECO_ADMIN_PASSCODE` to claim administrator access.
-- Do not run `python manage.py seed_pwanieco` on a public production database: its demo accounts use fixed public passwords.
+- Do not run `python manage.py seed_pwanieco` on a public production database unless `PWANIECO_DEMO_PASSWORD` is set to a strong value first; otherwise the demo accounts use the built-in public passwords from the source.
+- To populate demo listings and photos on a fresh deploy, open the service's Render Shell and run, from the service root directory:
+  - `python backend/manage.py seed_pwanieco` — creates demo providers/experiences/bookings. Experience images are filled from Unsplash (hub + category match) when `UNSPLASH_ACCESS_KEY` is set, otherwise the seed's local `/images/*.webp` fallbacks are used.
+  - `python backend/manage.py backfill_unsplash_images` — fills any experience still missing an image from Unsplash. Add `--dry-run` to preview, `--limit N` to cap the count. Safe to re-run; already-seeded databases just get their missing images filled.
 - Set the frontend API base URL to the service origin and configure the same frontend origin in the CORS and CSRF environment variables above.
 - Change `MPESA_ENV` to `production` only after configuring live Daraja credentials and a reachable callback URL in the Safaricom portal.
 
