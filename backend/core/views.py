@@ -110,6 +110,33 @@ class RevenueSplitConfigView(APIView):
             }
         )
 
+    def patch(self, request):
+        if not request.user.is_authenticated or not request.user.is_admin_role:
+            return Response({"detail": "Administrator access required."}, status=status.HTTP_403_FORBIDDEN)
+        from decimal import Decimal, InvalidOperation
+
+        fields = {
+            "provider_percent": "provider_percent",
+            "bmu_percent": "bmu_percent",
+            "cfa_percent": "cfa_percent",
+            "platform_percent": "platform_percent",
+        }
+        try:
+            values = {key: Decimal(str(request.data.get(key))) for key in fields}
+        except (InvalidOperation, TypeError):
+            return Response({"detail": "Enter all four revenue split percentages."}, status=status.HTTP_400_BAD_REQUEST)
+        if any(value < 0 or value > 100 for value in values.values()) or sum(values.values()) != Decimal("100"):
+            return Response({"detail": "Split percentages must be between 0 and 100 and total exactly 100."}, status=status.HTTP_400_BAD_REQUEST)
+        settings.REVENUE_SPLIT.update(values)
+        return Response({
+            "provider_percent": int(values["provider_percent"]),
+            "bmu_percent": int(values["bmu_percent"]),
+            "cfa_percent": int(values["cfa_percent"]),
+            "platform_percent": int(values["platform_percent"]),
+            "community_percent": int(values["bmu_percent"] + values["cfa_percent"]),
+            "total_percent": 100,
+        })
+
 
 class RegisterView(APIView):
     permission_classes = [AllowAny]
