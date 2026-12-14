@@ -242,11 +242,9 @@ class BookingListCreateView(APIView):
             "experience__provider__user",
             "assigned_provider",
             "assigned_provider__user",
-            "mpesa_payment",
-            "mpesa_payment__revenue_split",
             "whatsapp_coordination",
             "review",
-        ).order_by("-created_at")
+        ).prefetch_related("mpesa_payments__revenue_split").order_by("-created_at")
 
         if user.is_admin_role:
             pass
@@ -399,22 +397,22 @@ def _finalize_mpesa_success(booking: Booking, payment: MPesaPayment, receipt: st
     if not hasattr(payment, "revenue_split"):
         RevenueSplit.create_for_payment(payment)
 
-    if booking.status != Booking.Status.CONFIRMED:
+    if payment.stage == MPesaPayment.Stage.DEPOSIT:
         booking.status = Booking.Status.CONFIRMED
-    if not booking.assigned_provider:
-        booking.assigned_provider = booking.experience.provider
-    if not booking.qr_checkin_code:
-        booking.qr_checkin_code = f"QR-{booking.booking_ref}-{secrets.token_hex(3).upper()}"
-    booking.save()
+        if not booking.assigned_provider:
+            booking.assigned_provider = booking.experience.provider
+        if not booking.qr_checkin_code:
+            booking.qr_checkin_code = f"QR-{booking.booking_ref}-{secrets.token_hex(3).upper()}"
+        booking.save()
 
-    if not already_success:
+    if not already_success and payment.stage == MPesaPayment.Stage.DEPOSIT:
         exp = booking.experience
         exp.current_daily_bookings = min(
             exp.eco_daily_limit, exp.current_daily_bookings + booking.guest_count
         )
         exp.save(update_fields=["current_daily_bookings"])
 
-    if not hasattr(booking, "whatsapp_coordination") or not booking.whatsapp_coordination.unlocked:
+    if payment.stage == MPesaPayment.Stage.DEPOSIT and (not hasattr(booking, "whatsapp_coordination") or not booking.whatsapp_coordination.unlocked):
         exp = booking.experience
         briefing = generate_whatsapp_briefing(
             experience_title=exp.title,
@@ -469,14 +467,23 @@ class BookingMPesaPayView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        if booking.status not in (
-            Booking.Status.APPROVED_AWAITING_PAYMENT,
-            Booking.Status.PENDING_PROVIDER,
-        ):
-            return Response(
-                {"detail": f"Booking in status {booking.status} is not awaiting payment."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        from django.conf import settings
+        successful_payments = list(booking.mpesa_payments.filter(status=MPesaPayment.Status.SUCCESS))
+        paid_total = sum((payment.amount_kes for payment in successful_payments), Decimal("0.00"))
+        deposit_percent = max(1, min(99, int(getattr(settings, "BOOKING_DEPOSIT_PERCENT", 20))))
+        deposit_due = (booking.total_amount_kes * Decimal(deposit_percent) / Decimal("100")).quantize(Decimal("0.01"))
+        if booking.status == Booking.Status.APPROVED_AWAITING_PAYMENT and paid_total < deposit_due:
+            stage = MPesaPayment.Stage.DEPOSIT
+            amount_due = deposit_due - paid_total
+        elif booking.status == Booking.Status.COMPLETED and paid_total < booking.total_amount_kes:
+            stage = MPesaPayment.Stage.BALANCE
+            amount_due = booking.total_amount_kes - paid_total
+        else:
+            return Response({"detail": "A deposit is due after provider approval; the remaining balance is due after the experience is completed."}, status=status.HTTP_400_BAD_REQUEST)
+
+        pending_payment = booking.mpesa_payments.filter(status=MPesaPayment.Status.INITIATED).order_by("-created_at").first()
+        if pending_payment:
+            return Response({"detail": "A payment request is already pending. Check its status before starting another."}, status=status.HTTP_409_CONFLICT)
 
         raw_phone = (request.data.get("phone_number") or request.user.phone_number or "+254712345678").strip()
         try:
@@ -502,7 +509,7 @@ class BookingMPesaPayView(APIView):
             try:
                 daraja_resp = initiate_daraja_stk_push(
                     phone_number=msisdn,
-                    amount_kes=float(booking.total_amount_kes),
+                    amount_kes=float(amount_due),
                     account_reference=booking.booking_ref,
                     transaction_desc=f"PwaniEco {booking.booking_ref}",
                     callback_url=callback_url,
@@ -513,11 +520,12 @@ class BookingMPesaPayView(APIView):
                     status=status.HTTP_502_BAD_GATEWAY,
                 )
 
-            payment, _ = MPesaPayment.objects.update_or_create(
+            payment = MPesaPayment.objects.create(
                 booking=booking,
-                defaults={
+                stage=stage,
+                **{
                     "phone_number": msisdn,
-                    "amount_kes": booking.total_amount_kes,
+                    "amount_kes": amount_due,
                     "merchant_request_id": daraja_resp.get("MerchantRequestID", ""),
                     "checkout_request_id": daraja_resp.get("CheckoutRequestID", ""),
                     "status": MPesaPayment.Status.INITIATED,
@@ -547,11 +555,12 @@ class BookingMPesaPayView(APIView):
 
         # Simulated sandbox checkout fallback
         outcome = explicit_sim or "SUCCESS"
-        payment, _ = MPesaPayment.objects.update_or_create(
+        payment = MPesaPayment.objects.create(
             booking=booking,
-            defaults={
+            stage=stage,
+            **{
                 "phone_number": msisdn,
-                "amount_kes": booking.total_amount_kes,
+                "amount_kes": amount_due,
                 "merchant_request_id": f"MR-{uuid.uuid4().hex[:10].upper()}",
                 "checkout_request_id": f"ws_CO_{uuid.uuid4().hex[:12].upper()}",
                 "status": MPesaPayment.Status.INITIATED,
@@ -593,16 +602,16 @@ class BookingMPesaStatusView(APIView):
         from .mpesa_service import daraja_is_configured, query_daraja_stk_status
 
         try:
-            booking = Booking.objects.select_related("mpesa_payment", "tourist").get(id=booking_id)
+            booking = Booking.objects.prefetch_related("mpesa_payments").select_related("tourist").get(id=booking_id)
         except Booking.DoesNotExist:
             return Response({"detail": "Booking not found."}, status=status.HTTP_404_NOT_FOUND)
 
         if booking.tourist != request.user and not request.user.is_admin_role:
             return Response({"detail": "Forbidden."}, status=status.HTTP_403_FORBIDDEN)
 
-        payment = getattr(booking, "mpesa_payment", None)
+        payment = booking.mpesa_payments.filter(status=MPesaPayment.Status.INITIATED).order_by("-created_at").first()
         if not payment:
-            return Response({"detail": "No M-Pesa payment initiated for this booking."}, status=status.HTTP_404_NOT_FOUND)
+            return Response(BookingSerializer(booking, context={"request": request}).data)
 
         if payment.status == MPesaPayment.Status.INITIATED and daraja_is_configured() and payment.checkout_request_id:
             try:

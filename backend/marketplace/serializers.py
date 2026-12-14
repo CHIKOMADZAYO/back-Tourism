@@ -1,4 +1,6 @@
 from urllib.parse import quote
+from decimal import Decimal, ROUND_HALF_UP
+from django.conf import settings
 from rest_framework import serializers
 from core.constants import COASTAL_HUBS
 from .models import (
@@ -186,6 +188,7 @@ class MPesaPaymentSerializer(serializers.ModelSerializer):
         model = MPesaPayment
         fields = [
             "id",
+            "stage",
             "phone_number",
             "amount_kes",
             "merchant_request_id",
@@ -271,7 +274,10 @@ class BookingSerializer(serializers.ModelSerializer):
     experience_title = serializers.CharField(source="experience.title", read_only=True)
     coastal_hub = serializers.CharField(source="experience.coastal_hub", read_only=True)
     assigned_provider_name = serializers.SerializerMethodField()
-    mpesa_payment = MPesaPaymentSerializer(read_only=True)
+    mpesa_payments = MPesaPaymentSerializer(many=True, read_only=True)
+    deposit_due_kes = serializers.SerializerMethodField()
+    paid_total_kes = serializers.SerializerMethodField()
+    balance_due_kes = serializers.SerializerMethodField()
     whatsapp_coordination = WhatsAppCoordinationSerializer(read_only=True)
     review = ReviewSerializer(read_only=True)
 
@@ -296,7 +302,10 @@ class BookingSerializer(serializers.ModelSerializer):
             "qr_checkin_code",
             "checked_in_at",
             "special_notes",
-            "mpesa_payment",
+            "mpesa_payments",
+            "deposit_due_kes",
+            "paid_total_kes",
+            "balance_due_kes",
             "whatsapp_coordination",
             "review",
             "created_at",
@@ -317,6 +326,20 @@ class BookingSerializer(serializers.ModelSerializer):
         prov = obj.assigned_provider or obj.experience.provider
         full = f"{prov.user.first_name} {prov.user.last_name}".strip()
         return full or prov.user.username
+
+    def get_deposit_due_kes(self, obj) -> float:
+        percent = max(1, min(99, int(getattr(settings, "BOOKING_DEPOSIT_PERCENT", 20))))
+        amount = (obj.total_amount_kes * Decimal(percent) / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return float(amount)
+
+    def get_paid_total_kes(self, obj) -> float:
+        payments = getattr(obj, "mpesa_payments", None)
+        if payments is None:
+            return 0.0
+        return float(sum((p.amount_kes for p in payments.all() if p.status == MPesaPayment.Status.SUCCESS), Decimal("0.00")))
+
+    def get_balance_due_kes(self, obj) -> float:
+        return max(0.0, float(obj.total_amount_kes) - self.get_paid_total_kes(obj))
 
 
 class ComplaintReportSerializer(serializers.ModelSerializer):

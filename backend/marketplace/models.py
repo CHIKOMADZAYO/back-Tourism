@@ -153,6 +153,10 @@ class Booking(models.Model):
 
 
 class MPesaPayment(models.Model):
+    class Stage(models.TextChoices):
+        DEPOSIT = "DEPOSIT", "Booking deposit"
+        BALANCE = "BALANCE", "Remaining balance"
+
     class Status(models.TextChoices):
         INITIATED = "INITIATED", "STK Push Initiated"
         SUCCESS = "SUCCESS", "Payment Successful"
@@ -161,8 +165,9 @@ class MPesaPayment(models.Model):
     booking = models.OneToOneField(
         Booking,
         on_delete=models.CASCADE,
-        related_name="mpesa_payment",
+        related_name="mpesa_payments",
     )
+    stage = models.CharField(max_length=12, choices=Stage.choices, default=Stage.DEPOSIT)
     phone_number = models.CharField(max_length=24)
     amount_kes = models.DecimalField(max_digits=10, decimal_places=2)
     merchant_request_id = models.CharField(max_length=64)

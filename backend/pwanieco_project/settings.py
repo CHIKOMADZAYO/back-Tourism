@@ -113,6 +113,9 @@ if os.environ.get("DATABASE_URL"):
 
 AUTH_USER_MODEL = "core.User"
 
+# The deposit unlocks the booking; the outstanding balance is due after service completion.
+BOOKING_DEPOSIT_PERCENT = int(os.environ.get("BOOKING_DEPOSIT_PERCENT", "20"))
+
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 8}},
 ]
