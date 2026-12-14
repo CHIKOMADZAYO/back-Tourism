@@ -582,7 +582,10 @@ class BookingMPesaPayView(APIView):
                     },
                     status=status.HTTP_503_SERVICE_UNAVAILABLE,
                 )
-            callback_url = resolve_callback_url(request)
+            try:
+                callback_url = resolve_callback_url(request)
+            except ValueError as exc:
+                return Response({"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
             try:
                 daraja_resp = initiate_daraja_stk_push(
                     phone_number=msisdn,
@@ -686,14 +689,22 @@ class BookingMPesaStatusView(APIView):
         if booking.tourist != request.user and not request.user.is_admin_role:
             return Response({"detail": "Forbidden."}, status=status.HTTP_403_FORBIDDEN)
 
-        payment = booking.mpesa_payments.filter(status=MPesaPayment.Status.INITIATED).order_by("-created_at").first()
+        payment = (
+            booking.mpesa_payments.filter(status=MPesaPayment.Status.INITIATED).order_by("-created_at").first()
+            or booking.mpesa_payments.order_by("-created_at").first()
+        )
+        query_result = {}
         if not payment:
-            return Response(BookingSerializer(booking, context={"request": request}).data)
+            booking_data = BookingSerializer(booking, context={"request": request}).data
+            booking_data["mpesa_status"] = None
+            return Response(booking_data)
 
         if payment.status == MPesaPayment.Status.INITIATED and daraja_is_configured() and payment.checkout_request_id:
             try:
                 q_resp = query_daraja_stk_status(payment.checkout_request_id)
-                result_code = str(q_resp.get("ResultCode", ""))
+                result_code = str(q_resp.get("ResultCode", q_resp.get("errorCode", "")))
+                result_desc = str(q_resp.get("ResultDesc") or q_resp.get("errorMessage") or q_resp.get("ResponseDescription") or "")
+                query_result = {"code": result_code, "description": result_desc}
                 if result_code == "0":
                     if booking.status == Booking.Status.CANCELLED:
                         payment.status = MPesaPayment.Status.FAILED
@@ -702,7 +713,6 @@ class BookingMPesaStatusView(APIView):
                     else:
                         _finalize_mpesa_success(booking, payment, receipt=payment.mpesa_receipt)
                 elif result_code:
-                    result_desc = str(q_resp.get("ResultDesc", ""))
                     # Daraja returns a non-zero code while the STK push is still in
                     # flight (e.g. 500.001.1001 / "still under processing") â€” keep the
                     # payment INITIATED so frontend polling can continue.
@@ -716,7 +726,15 @@ class BookingMPesaStatusView(APIView):
                     status=status.HTTP_502_BAD_GATEWAY,
                 )
 
-        return Response(BookingSerializer(booking, context={"request": request}).data)
+        booking_data = BookingSerializer(booking, context={"request": request}).data
+        booking_data["mpesa_status"] = {
+            "stage": payment.stage,
+            "status": payment.status,
+            "amount_kes": payment.amount_kes,
+            "failure_reason": payment.failure_reason,
+            "daraja_query": query_result,
+        }
+        return Response(booking_data)
 
 
 class MPesaCallbackView(APIView):

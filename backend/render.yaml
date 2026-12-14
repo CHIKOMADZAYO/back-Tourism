@@ -38,6 +38,8 @@ services:
         sync: false
       - key: HUGGINGFACE_API_TOKEN
         sync: false
+      - key: HUGGINGFACE_LOCAL_CACHE_DIR
+        value: /var/data/hf-models
       - key: MPESA_ENV
         value: sandbox
       - key: MPESA_SHORT_CODE

@@ -19,6 +19,7 @@ htmlcov/
 .coverage.*
 
 # Django local state
+.hf_local_models/
 *.sqlite3
 *.sqlite3-journal
 *.sqlite3-wal

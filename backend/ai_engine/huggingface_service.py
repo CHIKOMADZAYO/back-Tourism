@@ -1,10 +1,13 @@
 import logging
+import platform
 import re
+import threading
 import time
+from pathlib import Path
 from typing import Any
 import numpy as np
 from django.conf import settings
-from huggingface_hub import InferenceClient
+from huggingface_hub import InferenceClient, snapshot_download
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +20,12 @@ DEFAULT_CHAT_FALLBACK_MODELS = (
 _hf_cooldown_until: float = 0.0
 _hf_last_status: str = "unconfigured"
 _unsupported_models: set[str] = set()
+
+# Lazily-loaded local ONNX embedder (same HF model, runs offline without API credits)
+_local_embed_lock = threading.Lock()
+_local_embedder: tuple[Any, Any, list[str]] | None = None
+_local_embedder_model: str = ""
+_local_embed_failed: bool = False
 
 
 def get_hf_status() -> str:
@@ -121,6 +130,109 @@ def _token_overlap_score(query: str, document: str) -> float:
     return intersection / ((len(q_tokens) ** 0.5) * (len(d_tokens) ** 0.5))
 
 
+def _local_onnx_filename() -> str:
+    machine = platform.machine().lower()
+    if machine in ("arm64", "aarch64"):
+        return "onnx/model_qint8_arm64.onnx"
+    if machine in ("amd64", "x86_64"):
+        return "onnx/model_qint8_avx2.onnx"
+    return "onnx/model.onnx"
+
+
+def _load_local_embedder(embed_model: str):
+    """Downloads (once) and loads the ONNX export of the HF embedding model.
+    Returns (tokenizer, session, input_names) or None if unavailable.
+    """
+    global _local_embedder, _local_embedder_model, _local_embed_failed
+    if _local_embed_failed:
+        return None
+    if _local_embedder is not None and _local_embedder_model == embed_model:
+        return _local_embedder
+    with _local_embed_lock:
+        if _local_embed_failed:
+            return None
+        if _local_embedder is not None and _local_embedder_model == embed_model:
+            return _local_embedder
+        try:
+            import onnxruntime as ort
+            from tokenizers import Tokenizer
+
+            cache_root = (
+                getattr(settings, "HUGGINGFACE_LOCAL_CACHE_DIR", "") or ""
+            ).strip()
+            safe_name = re.sub(r"[^A-Za-z0-9._-]+", "__", embed_model)
+            cache_dir = (
+                Path(cache_root)
+                if cache_root
+                else Path(getattr(settings, "BASE_DIR", Path.cwd())) / ".hf_local_models" / safe_name
+            )
+            onnx_rel = _local_onnx_filename()
+            onnx_path = cache_dir / onnx_rel
+            tokenizer_path = cache_dir / "tokenizer.json"
+            if not (onnx_path.is_file() and tokenizer_path.is_file()):
+                token = (getattr(settings, "HUGGINGFACE_API_TOKEN", "") or "").strip() or None
+                snapshot_download(
+                    repo_id=embed_model,
+                    local_dir=str(cache_dir),
+                    allow_patterns=[onnx_rel, "onnx/model.onnx", "tokenizer.json"],
+                    token=token,
+                )
+            if not onnx_path.is_file():
+                onnx_path = cache_dir / "onnx/model.onnx"
+            tokenizer = Tokenizer.from_file(str(tokenizer_path))
+            tokenizer.enable_truncation(max_length=256)
+            session = ort.InferenceSession(
+                str(onnx_path), providers=["CPUExecutionProvider"]
+            )
+            _local_embedder = (
+                tokenizer,
+                session,
+                [i.name for i in session.get_inputs()],
+            )
+            _local_embedder_model = embed_model
+            logger.info("Loaded local ONNX embedder %s from %s", embed_model, onnx_path)
+            return _local_embedder
+        except Exception as exc:
+            _local_embed_failed = True
+            logger.info("Local ONNX embedder unavailable (%s); using TF-IDF fallback.", type(exc).__name__)
+            return None
+
+
+def _local_embed_texts(texts: list[str], embed_model: str) -> np.ndarray | None:
+    if getattr(settings, "HUGGINGFACE_LOCAL_FALLBACK", True) is False:
+        return None
+    loaded = _load_local_embedder(embed_model)
+    if loaded is None:
+        return None
+    tokenizer, session, input_names = loaded
+    try:
+        encodings = tokenizer.encode_batch(texts)
+        max_len = max(len(e.ids) for e in encodings)
+        input_ids = np.zeros((len(encodings), max_len), dtype=np.int64)
+        attention_mask = np.zeros((len(encodings), max_len), dtype=np.int64)
+        token_type_ids = np.zeros((len(encodings), max_len), dtype=np.int64)
+        for row, enc in enumerate(encodings):
+            n = len(enc.ids)
+            input_ids[row, :n] = enc.ids
+            attention_mask[row, :n] = enc.attention_mask
+            token_type_ids[row, :n] = enc.type_ids
+        feeds: dict[str, Any] = {}
+        if "input_ids" in input_names:
+            feeds["input_ids"] = input_ids
+        if "attention_mask" in input_names:
+            feeds["attention_mask"] = attention_mask
+        if "token_type_ids" in input_names:
+            feeds["token_type_ids"] = token_type_ids
+        token_embeddings = session.run(None, feeds)[0]
+        mask = attention_mask[:, :, None].astype(np.float32)
+        summed = np.sum(token_embeddings * mask, axis=1)
+        counts = np.clip(np.sum(mask, axis=1), 1e-9, None)
+        return (summed / counts).astype(np.float32)
+    except Exception as exc:
+        logger.info("Local ONNX embedding failed (%s); using TF-IDF fallback.", type(exc).__name__)
+        return None
+
+
 def semantic_rank_experiences(query: str, experiences: list[Any]) -> dict[str, Any]:
     """
     Ranks experiences using Hugging Face sentence-transformer embeddings when
@@ -164,6 +276,16 @@ def semantic_rank_experiences(query: str, experiences: list[Any]) -> dict[str, A
                 _hf_cooldown_until = time.monotonic() + 600.0
                 _hf_last_status = "quota_exhausted_402 (using local_coastal_ml_fallback)"
             logger.info("Using local cosine ranking fallback (%s).", type(exc).__name__)
+
+    local_vecs = _local_embed_texts([query, *docs], embed_model)
+    if local_vecs is not None and len(local_vecs) == len(docs) + 1:
+        q_emb = local_vecs[0]
+        scored_local = [
+            {"experience_id": e.id, "score": round(float(_cosine_similarity(q_emb, v)), 4)}
+            for e, v in zip(experiences, local_vecs[1:])
+        ]
+        scored_local.sort(key=lambda x: x["score"], reverse=True)
+        return {"model_used": f"local_onnx:{embed_model}", "results": scored_local}
 
     scored = [
         {

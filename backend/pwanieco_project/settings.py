@@ -217,6 +217,10 @@ HUGGINGFACE_EMBED_MODEL = (
     os.environ.get("HUGGINGFACE_EMBED_MODEL", "").strip()
     or "sentence-transformers/all-MiniLM-L6-v2"
 )
+# Local ONNX fallback: runs HUGGINGFACE_EMBED_MODEL offline when the Inference
+# API is unconfigured or out of credits. Downloads once into the cache dir.
+HUGGINGFACE_LOCAL_FALLBACK = os.environ.get("HUGGINGFACE_LOCAL_FALLBACK", "true").strip().lower() not in ("0", "false", "no", "off")
+HUGGINGFACE_LOCAL_CACHE_DIR = os.environ.get("HUGGINGFACE_LOCAL_CACHE_DIR", "").strip()
 PWANIECO_ADMIN_PASSCODE = os.environ.get("PWANIECO_ADMIN_PASSCODE", "").strip()
 
 # Safaricom Daraja M-Pesa configuration (read from server-side secrets/env)

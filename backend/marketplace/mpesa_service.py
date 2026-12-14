@@ -3,6 +3,7 @@ import logging
 import re
 import time
 from datetime import datetime
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 import requests
 from django.conf import settings
@@ -89,14 +90,24 @@ def get_daraja_access_token() -> str:
 
 def resolve_callback_url(request=None) -> str:
     configured = (getattr(settings, "MPESA_CALLBACK_URL", "") or "").strip()
-    if configured:
-        return configured
-    if request is not None:
-        return request.build_absolute_uri("/api/mpesa/callback/")
     app_url = (getattr(settings, "APP_URL_CLEAN", "") or "").strip()
-    if app_url:
-        return f"{app_url.rstrip('/')}/api/mpesa/callback/"
-    return "https://sandbox.safaricom.co.ke/mpesa/stkpush/v1/processrequest"
+    if configured:
+        callback_url = configured
+    elif app_url:
+        callback_url = f"{app_url.rstrip('/')}/api/mpesa/callback/"
+    elif request is not None:
+        callback_url = request.build_absolute_uri("/api/mpesa/callback/")
+    else:
+        raise ValueError("Set MPESA_CALLBACK_URL to a publicly reachable HTTPS callback URL.")
+
+    parsed = urlparse(callback_url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ValueError("MPESA_CALLBACK_URL must use HTTPS and a public hostname. For local development, use an HTTPS tunnel such as ngrok.")
+    if parsed.hostname in {"localhost", "127.0.0.1", "sandbox.safaricom.co.ke", "api.safaricom.co.ke"}:
+        raise ValueError("MPESA_CALLBACK_URL must point to this app's public server, not localhost or a Safaricom API URL.")
+    if parsed.path.rstrip("/") != "/api/mpesa/callback":
+        raise ValueError("MPESA_CALLBACK_URL must end with /api/mpesa/callback/.")
+    return callback_url.rstrip("/") + "/"
 
 
 def initiate_daraja_stk_push(
