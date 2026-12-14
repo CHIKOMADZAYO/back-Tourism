@@ -83,7 +83,7 @@ class Migration(migrations.Migration):
                 ('failure_reason', models.CharField(blank=True, max_length=200)),
                 ('paid_at', models.DateTimeField(blank=True, null=True)),
                 ('created_at', models.DateTimeField(auto_now_add=True)),
-                ('booking', models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, related_name='mpesa_payment', to='marketplace.booking')),
+                ('booking', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='mpesa_payments', to='marketplace.booking')),
             ],
         ),
         migrations.CreateModel(

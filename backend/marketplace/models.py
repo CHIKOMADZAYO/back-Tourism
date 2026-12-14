@@ -162,7 +162,7 @@ class MPesaPayment(models.Model):
         SUCCESS = "SUCCESS", "Payment Successful"
         FAILED = "FAILED", "Payment Failed"
 
-    booking = models.OneToOneField(
+    booking = models.ForeignKey(
         Booking,
         on_delete=models.CASCADE,
         related_name="mpesa_payments",

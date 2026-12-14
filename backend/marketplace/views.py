@@ -767,6 +767,8 @@ class BookingQRCheckInView(APIView):
                     {"detail": "Booking must be confirmed or checked in to complete."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+            if booking.mpesa_payments.filter(stage=MPesaPayment.Stage.DEPOSIT, status=MPesaPayment.Status.SUCCESS).count() == 0:
+                return Response({"detail": "A successful deposit is required before completing this booking."}, status=status.HTTP_400_BAD_REQUEST)
             booking.status = Booking.Status.COMPLETED
             booking.save(update_fields=["status", "updated_at"])
             prov.completed_trips += 1
