@@ -105,6 +105,7 @@ class RevenueSplitConfigView(APIView):
                 "platform_percent": platform,
                 "community_percent": bmu + cfa,
                 "total_percent": provider + bmu + cfa + platform,
+                "booking_deposit_percent": max(1, min(99, int(getattr(settings, "BOOKING_DEPOSIT_PERCENT", 20)))),
             }
         )
 

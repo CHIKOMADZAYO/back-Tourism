@@ -471,7 +471,7 @@ class BookingMPesaPayView(APIView):
         successful_payments = list(booking.mpesa_payments.filter(status=MPesaPayment.Status.SUCCESS))
         paid_total = sum((payment.amount_kes for payment in successful_payments), Decimal("0.00"))
         deposit_percent = max(1, min(99, int(getattr(settings, "BOOKING_DEPOSIT_PERCENT", 20))))
-        deposit_due = (booking.total_amount_kes * Decimal(deposit_percent) / Decimal("100")).quantize(Decimal("0.01"))
+        deposit_due = min(booking.total_amount_kes, max(Decimal("0.01"), (booking.total_amount_kes * Decimal(deposit_percent) / Decimal("100")).quantize(Decimal("1"))))
         if booking.status == Booking.Status.APPROVED_AWAITING_PAYMENT and paid_total < deposit_due:
             stage = MPesaPayment.Stage.DEPOSIT
             amount_due = deposit_due - paid_total

@@ -329,7 +329,7 @@ class BookingSerializer(serializers.ModelSerializer):
 
     def get_deposit_due_kes(self, obj) -> float:
         percent = max(1, min(99, int(getattr(settings, "BOOKING_DEPOSIT_PERCENT", 20))))
-        amount = (obj.total_amount_kes * Decimal(percent) / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        amount = min(obj.total_amount_kes, max(Decimal("0.01"), (obj.total_amount_kes * Decimal(percent) / Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP)))
         return float(amount)
 
     def get_paid_total_kes(self, obj) -> float:
