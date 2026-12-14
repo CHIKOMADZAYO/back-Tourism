@@ -182,6 +182,9 @@ class RespondDispatchProposalView(APIView):
         proposal.responded_at = timezone.now()
         booking = proposal.booking
 
+        if booking.status == Booking.Status.CANCELLED:
+            return Response({"detail": "This booking was cancelled by the tourist."}, status=status.HTTP_409_CONFLICT)
+
         if decision == "ACCEPT":
             proposal.status = AIDispatchProposal.Status.ACCEPTED
             proposal.save(update_fields=["status", "responded_at"])
