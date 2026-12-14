@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+﻿from datetime import date, timedelta
 from decimal import Decimal
 from django.conf import settings
 from django.test import override_settings
@@ -145,13 +145,13 @@ class PwaniEcoWorkflowTests(APITestCase):
         self.assertIn("https://wa.me/254733000222", booking_data["whatsapp_coordination"]["wa_me_url"])
         self.assertTrue(booking_data["qr_checkin_code"].startswith("QR-PWE-"))
 
-        split = RevenueSplit.objects.get(payment__booking_id=booking_id)
-        self.assertEqual(split.provider_share_kes, Decimal("8000.00"))
-        self.assertEqual(split.bmu_conservation_kes, Decimal("1000.00"))
-        self.assertEqual(split.cfa_community_kes, Decimal("500.00"))
+        deposit_split = RevenueSplit.objects.get(payment__booking_id=booking_id)
+        self.assertEqual(deposit_split.payment.amount_kes, Decimal("2000"))
+        self.assertEqual(deposit_split.provider_share_kes, Decimal("1600.00"))
+        self.assertEqual(deposit_split.bmu_conservation_kes, Decimal("200.00"))
+        self.assertEqual(deposit_split.cfa_community_kes, Decimal("100.00"))
 
-        # 6. QR Check-In & Complete & Review (provider scans QR; tourist reviews)
-        self.client.force_authenticate(user=self.captain2)
+        # 6. QR Check-In & Complete; balance becomes due after service delivery.
         qr_resp = self.client.post(
             f"/api/bookings/{booking_id}/checkin/",
             {"action": "CHECK_IN", "qr_code": booking_data["qr_checkin_code"]},
@@ -168,6 +168,17 @@ class PwaniEcoWorkflowTests(APITestCase):
         self.assertEqual(comp_resp.status_code, status.HTTP_200_OK)
         self.assertEqual(comp_resp.data["status"], Booking.Status.COMPLETED)
 
+
+        self.client.force_authenticate(user=self.tourist)
+        balance_resp = self.client.post(
+            f"/api/bookings/{booking_id}/pay-mpesa/",
+            {"phone_number": "+254711000111", "simulate_outcome": "SUCCESS"},
+            format="json",
+        )
+        self.assertEqual(balance_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(balance_resp.data["booking"]["paid_total_kes"], 5000.0)
+        self.assertEqual(balance_resp.data["booking"]["balance_due_kes"], 0.0)
+        self.assertEqual(RevenueSplit.objects.filter(payment__booking_id=booking_id).count(), 2)
         self.client.force_authenticate(user=self.tourist)
         rev_resp = self.client.post(
             f"/api/bookings/{booking_id}/review/",
@@ -265,5 +276,5 @@ class PwaniEcoWorkflowTests(APITestCase):
         self.assertEqual(cb_resp.status_code, status.HTTP_200_OK)
         booking = Booking.objects.get(id=booking_id)
         self.assertEqual(booking.status, Booking.Status.CONFIRMED)
-        self.assertEqual(booking.mpesa_payment.mpesa_receipt, "NLJ7RT61SV")
+        self.assertEqual(booking.mpesa_payments.get(stage="DEPOSIT").mpesa_receipt, "NLJ7RT61SV")
         self.assertTrue(booking.whatsapp_coordination.unlocked)

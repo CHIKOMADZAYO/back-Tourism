@@ -1,4 +1,4 @@
-import secrets
+﻿import secrets
 import uuid
 from decimal import Decimal
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -468,6 +468,9 @@ class BookingMPesaPayView(APIView):
             )
 
         from django.conf import settings
+        booking = Booking.objects.select_for_update().select_related(
+            "experience", "experience__provider", "assigned_provider", "tourist"
+        ).get(id=booking_id)
         successful_payments = list(booking.mpesa_payments.filter(status=MPesaPayment.Status.SUCCESS))
         paid_total = sum((payment.amount_kes for payment in successful_payments), Decimal("0.00"))
         deposit_percent = max(1, min(99, int(getattr(settings, "BOOKING_DEPOSIT_PERCENT", 20))))
@@ -622,7 +625,7 @@ class BookingMPesaStatusView(APIView):
                 elif result_code:
                     result_desc = str(q_resp.get("ResultDesc", ""))
                     # Daraja returns a non-zero code while the STK push is still in
-                    # flight (e.g. 500.001.1001 / "still under processing") — keep the
+                    # flight (e.g. 500.001.1001 / "still under processing") â€” keep the
                     # payment INITIATED so frontend polling can continue.
                     if result_code != "500.001.1001" and "processing" not in result_desc.lower():
                         payment.status = MPesaPayment.Status.FAILED
@@ -937,3 +940,4 @@ class AdminPlatformStatsView(APIView):
                 ).count(),
             }
         )
+
