@@ -2,6 +2,7 @@ from django.urls import path
 from .views import (
     AdminPlatformStatsView,
     BookingListCreateView,
+    BookingCancelView,
     BookingMPesaPayView,
     BookingMPesaStatusView,
     BookingProviderDecisionView,
@@ -28,6 +29,7 @@ urlpatterns = [
     path("experiences/<int:exp_id>/", ExperienceDetailView.as_view(), name="experience-detail"),
     path("bookings/", BookingListCreateView.as_view(), name="booking-list-create"),
     path("bookings/<int:booking_id>/decision/", BookingProviderDecisionView.as_view(), name="booking-decision"),
+    path("bookings/<int:booking_id>/cancel/", BookingCancelView.as_view(), name="booking-cancel"),
     path("bookings/<int:booking_id>/pay-mpesa/", BookingMPesaPayView.as_view(), name="booking-pay-mpesa"),
     path("bookings/<int:booking_id>/mpesa-status/", BookingMPesaStatusView.as_view(), name="booking-mpesa-status"),
     path("mpesa/callback/", MPesaCallbackView.as_view(), name="mpesa-callback"),

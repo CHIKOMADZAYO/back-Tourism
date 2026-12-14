@@ -405,6 +405,10 @@ class BookingProviderDecisionView(APIView):
                 }
             )
 
+        booking.mpesa_payments.filter(status=MPesaPayment.Status.INITIATED).update(
+            status=MPesaPayment.Status.FAILED,
+            failure_reason="Booking declined by provider before payment confirmation.",
+        )
         booking.status = Booking.Status.REJECTED_TRIGGER_AI
         booking.save(update_fields=["status", "updated_at"])
         proposals = run_ortools_provider_allocation(
@@ -419,12 +423,42 @@ class BookingProviderDecisionView(APIView):
         )
 
 
+class BookingCancelView(APIView):
+    """Allow a tourist to cancel their own booking before check-in."""
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request, booking_id):
+        try:
+            booking = Booking.objects.select_for_update().get(id=booking_id, tourist=request.user)
+        except Booking.DoesNotExist:
+            return Response({"detail": "Booking not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        if booking.status in (Booking.Status.CHECKED_IN, Booking.Status.COMPLETED):
+            return Response({"detail": "A booking cannot be cancelled after check-in or completion."}, status=status.HTTP_409_CONFLICT)
+        if booking.status == Booking.Status.CANCELLED:
+            return Response(BookingSerializer(booking, context={"request": request}).data)
+
+        booking.status = Booking.Status.CANCELLED
+        booking.save(update_fields=["status", "updated_at"])
+        booking.mpesa_payments.filter(status=MPesaPayment.Status.INITIATED).update(
+            status=MPesaPayment.Status.FAILED,
+            failure_reason="Booking cancelled by tourist before payment confirmation.",
+        )
+        return Response(BookingSerializer(booking, context={"request": request}).data)
+
+
 def _finalize_mpesa_success(booking: Booking, payment: MPesaPayment, receipt: str) -> None:
     """
     Idempotently marks an M-Pesa payment as SUCCESS, creates the 80/10/5/5 community
     RevenueSplit (Provider / BMU / CFA / Platform), confirms the Booking, generates
     the Jetty QR Check-In token, and unlocks Post-Booking WhatsApp Coordination.
     """
+    if booking.status == Booking.Status.CANCELLED:
+        payment.status = MPesaPayment.Status.FAILED
+        payment.failure_reason = "Payment received after the booking was cancelled; contact support about the charge."
+        payment.save(update_fields=["status", "failure_reason"])
+        return
     already_success = payment.status == MPesaPayment.Status.SUCCESS
     payment.status = MPesaPayment.Status.SUCCESS
     if receipt:
@@ -507,6 +541,9 @@ class BookingMPesaPayView(APIView):
                 {"detail": "Only the booking tourist can complete M-Pesa payment."},
                 status=status.HTTP_403_FORBIDDEN,
             )
+
+        if booking.status == Booking.Status.CANCELLED:
+            return Response({"detail": "This booking has been cancelled; payment is no longer available."}, status=status.HTTP_409_CONFLICT)
 
         successful_payments = list(booking.mpesa_payments.filter(status=MPesaPayment.Status.SUCCESS))
         paid_total = sum((payment.amount_kes for payment in successful_payments), Decimal("0.00"))
@@ -658,7 +695,12 @@ class BookingMPesaStatusView(APIView):
                 q_resp = query_daraja_stk_status(payment.checkout_request_id)
                 result_code = str(q_resp.get("ResultCode", ""))
                 if result_code == "0":
-                    _finalize_mpesa_success(booking, payment, receipt=payment.mpesa_receipt)
+                    if booking.status == Booking.Status.CANCELLED:
+                        payment.status = MPesaPayment.Status.FAILED
+                        payment.failure_reason = "Booking was cancelled before payment confirmation."
+                        payment.save(update_fields=["status", "failure_reason"])
+                    else:
+                        _finalize_mpesa_success(booking, payment, receipt=payment.mpesa_receipt)
                 elif result_code:
                     result_desc = str(q_resp.get("ResultDesc", ""))
                     # Daraja returns a non-zero code while the STK push is still in
@@ -720,7 +762,12 @@ class MPesaCallbackView(APIView):
                 if item.get("Name") == "MpesaReceiptNumber":
                     receipt = str(item.get("Value", ""))
                     break
-            _finalize_mpesa_success(payment.booking, payment, receipt=receipt)
+            if payment.booking.status == Booking.Status.CANCELLED:
+                payment.status = MPesaPayment.Status.FAILED
+                payment.failure_reason = "Payment received after the booking was cancelled; contact support about the charge."
+                payment.save(update_fields=["status", "failure_reason"])
+            else:
+                _finalize_mpesa_success(payment.booking, payment, receipt=receipt)
             return Response({"ResultCode": 0, "ResultDesc": "Accepted"})
 
         if payment.status != MPesaPayment.Status.SUCCESS:
