@@ -122,15 +122,22 @@ class PwaniEcoWorkflowTests(APITestCase):
         self.assertEqual(acc_resp.status_code, status.HTTP_200_OK)
         self.assertEqual(acc_resp.data["booking"]["status"], Booking.Status.APPROVED_AWAITING_PAYMENT)
 
-        # 4. Tourist tests M-Pesa payment failure first -> WhatsApp remains locked
+        # Contact coordination opens after provider approval, before any deposit payment.
         self.client.force_authenticate(user=self.tourist)
+        approved_resp = self.client.get("/api/bookings/")
+        self.assertEqual(approved_resp.status_code, status.HTTP_200_OK)
+        approved_booking = approved_resp.data[0]
+        self.assertTrue(approved_booking["whatsapp_coordination"]["unlocked"])
+        self.assertIn("https://wa.me/254733000222", approved_booking["whatsapp_coordination"]["wa_me_url"])
+
+        # 4. Tourist tests M-Pesa payment failure; this must not lock coordination again.
         fail_resp = self.client.post(
             f"/api/bookings/{booking_id}/pay-mpesa/",
             {"phone_number": "+254711000111", "simulate_outcome": "FAIL"},
             format="json",
         )
         self.assertEqual(fail_resp.status_code, status.HTTP_402_PAYMENT_REQUIRED)
-        self.assertFalse(WhatsAppCoordination.objects.filter(booking_id=booking_id, unlocked=True).exists())
+        self.assertTrue(WhatsAppCoordination.objects.filter(booking_id=booking_id, unlocked=True).exists())
 
         # 5. Tourist completes M-Pesa payment -> Confirms Reservation, Splits Revenue, Unlocks wa.me!
         ok_resp = self.client.post(

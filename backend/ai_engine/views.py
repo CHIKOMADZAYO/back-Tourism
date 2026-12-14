@@ -5,7 +5,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.permissions import IsAdminRole, IsVerifiedProviderRole
-from marketplace.models import Booking, Experience
+from marketplace.models import Booking, Experience, WhatsAppCoordination
 from marketplace.serializers import BookingSerializer, ExperienceSerializer
 from .huggingface_service import semantic_rank_experiences
 from .models import AIDispatchProposal, AIShortageAlert, DemandForecastZone
@@ -189,6 +189,17 @@ class RespondDispatchProposalView(APIView):
             booking.is_ai_allocated = True
             booking.status = Booking.Status.APPROVED_AWAITING_PAYMENT
             booking.save(update_fields=["assigned_provider", "is_ai_allocated", "status", "updated_at"])
+            experience = booking.experience
+            WhatsAppCoordination.objects.update_or_create(
+                booking=booking,
+                defaults={
+                    "unlocked": True,
+                    "jetty_pin": experience.jetty_meeting_point,
+                    "tide_adjusted_time": booking.time_slot,
+                    "safety_gear_checklist": experience.safety_gear_included,
+                    "unlocked_at": timezone.now(),
+                },
+            )
             return Response(
                 {
                     "decision": "ACCEPTED",

@@ -233,20 +233,14 @@ class WhatsAppCoordinationSerializer(serializers.ModelSerializer):
         return booking.tourist
 
     def get_counterparty_name(self, obj) -> str:
-        if not obj.unlocked:
-            return "Locked until M-Pesa confirmation"
         cp = self._counterparty(obj)
         full = f"{cp.first_name} {cp.last_name}".strip()
         return full or cp.username
 
     def get_counterparty_phone(self, obj) -> str:
-        if not obj.unlocked:
-            return ""
         return self._counterparty(obj).phone_number
 
     def get_wa_me_url(self, obj) -> str:
-        if not obj.unlocked:
-            return ""
         cp = self._counterparty(obj)
         digits = cp.clean_whatsapp_digits()
         if not digits:

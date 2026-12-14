@@ -258,6 +258,28 @@ class BookingListCreateView(APIView):
         else:
             qs = qs.filter(tourist=user)
 
+        approved_without_coordination = qs.filter(
+            status__in=[
+                Booking.Status.APPROVED_AWAITING_PAYMENT,
+                Booking.Status.CONFIRMED,
+                Booking.Status.CHECKED_IN,
+                Booking.Status.COMPLETED,
+            ],
+            whatsapp_coordination__isnull=True,
+        )
+        for booking in approved_without_coordination.select_related("experience"):
+            experience = booking.experience
+            WhatsAppCoordination.objects.get_or_create(
+                booking=booking,
+                defaults={
+                    "unlocked": True,
+                    "jetty_pin": experience.jetty_meeting_point,
+                    "tide_adjusted_time": booking.time_slot,
+                    "safety_gear_checklist": experience.safety_gear_included,
+                    "unlocked_at": timezone.now(),
+                },
+            )
+
         return Response(BookingSerializer(qs, many=True, context={"request": request}).data)
 
     @transaction.atomic
@@ -357,6 +379,25 @@ class BookingProviderDecisionView(APIView):
             booking.assigned_provider = owner_provider
             booking.status = Booking.Status.APPROVED_AWAITING_PAYMENT
             booking.save(update_fields=["assigned_provider", "status", "updated_at"])
+            experience = booking.experience
+            briefing = generate_whatsapp_briefing(
+                experience_title=experience.title,
+                coastal_hub=experience.coastal_hub,
+                jetty_pin=experience.jetty_meeting_point,
+                time_slot=booking.time_slot,
+                safety_gear=experience.safety_gear_included,
+            )
+            WhatsAppCoordination.objects.update_or_create(
+                booking=booking,
+                defaults={
+                    "unlocked": True,
+                    "jetty_pin": experience.jetty_meeting_point,
+                    "tide_adjusted_time": booking.time_slot,
+                    "safety_gear_checklist": experience.safety_gear_included,
+                    "ai_briefing_note": briefing,
+                    "unlocked_at": timezone.now(),
+                },
+            )
             return Response(
                 {
                     "status": booking.status,
@@ -412,7 +453,7 @@ def _finalize_mpesa_success(booking: Booking, payment: MPesaPayment, receipt: st
         )
         exp.save(update_fields=["current_daily_bookings"])
 
-    if payment.stage == MPesaPayment.Stage.DEPOSIT and (not hasattr(booking, "whatsapp_coordination") or not booking.whatsapp_coordination.unlocked):
+    if not hasattr(booking, "whatsapp_coordination"):
         exp = booking.experience
         briefing = generate_whatsapp_briefing(
             experience_title=exp.title,
@@ -694,7 +735,7 @@ class BookingWhatsAppUpdateView(APIView):
     """
     PATCH /api/bookings/<booking_id>/whatsapp/
     Allows Tourist or Assigned Provider to update jetty pin, tide-adjusted meeting time,
-    or safety gear requirements once unlocked.
+    or safety gear requirements after provider approval.
     """
     permission_classes = [IsAuthenticated]
 
@@ -712,9 +753,9 @@ class BookingWhatsAppUpdateView(APIView):
             return Response({"detail": "Forbidden."}, status=status.HTTP_403_FORBIDDEN)
 
         wa = getattr(booking, "whatsapp_coordination", None)
-        if not wa or not wa.unlocked:
+        if booking.status not in (Booking.Status.APPROVED_AWAITING_PAYMENT, Booking.Status.CONFIRMED, Booking.Status.CHECKED_IN, Booking.Status.COMPLETED) or not wa:
             return Response(
-                {"detail": "WhatsApp coordination unlocks only after M-Pesa confirmation."},
+                {"detail": "WhatsApp coordination opens after the provider approves the booking."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
