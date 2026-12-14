@@ -455,7 +455,7 @@ class BookingMPesaPayView(APIView):
         from django.conf import settings
 
         try:
-            booking = Booking.objects.select_related(
+            booking = Booking.objects.select_for_update().select_related(
                 "experience", "experience__provider", "assigned_provider", "tourist"
             ).get(id=booking_id)
         except Booking.DoesNotExist:
@@ -467,10 +467,6 @@ class BookingMPesaPayView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        from django.conf import settings
-        booking = Booking.objects.select_for_update().select_related(
-            "experience", "experience__provider", "assigned_provider", "tourist"
-        ).get(id=booking_id)
         successful_payments = list(booking.mpesa_payments.filter(status=MPesaPayment.Status.SUCCESS))
         paid_total = sum((payment.amount_kes for payment in successful_payments), Decimal("0.00"))
         deposit_percent = max(1, min(99, int(getattr(settings, "BOOKING_DEPOSIT_PERCENT", 20))))
@@ -940,4 +936,5 @@ class AdminPlatformStatsView(APIView):
                 ).count(),
             }
         )
+
 
