@@ -17,3 +17,4 @@ class Migration(migrations.Migration):
             field=models.CharField(choices=[("DEPOSIT", "Booking deposit"), ("BALANCE", "Remaining balance")], default="DEPOSIT", max_length=12),
         ),
     ]
+
